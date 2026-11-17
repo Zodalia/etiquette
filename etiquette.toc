@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Etiquette
+## Notes: Flat, stacked group loot roll windows with live party roll status.
+## Version: 0.1.0
+## SavedVariables: EtiquetteDB
+## IconTexture: Interface\AddOns\etiquette\media\dice
+
+Core.lua
+RollFrame.lua
+Events.lua
+Test.lua
