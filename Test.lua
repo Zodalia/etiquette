@@ -18,9 +18,10 @@ local ITEMS = {
 }
 
 local PARTY = {
-	{ name = "Tharn", class = "WARRIOR", role = "melee",  portrait = "Interface\\Icons\\ClassIcon_Warrior" },
+	{ name = "Brannoc", class = "PALADIN", role = "tank", portrait = "Interface\\Icons\\ClassIcon_Paladin" },
+	{ name = "Tharn", class = "WARRIOR", role = "dps",    portrait = "Interface\\Icons\\ClassIcon_Warrior" },
 	{ name = "Lirae", class = "PRIEST",  role = "healer", portrait = "Interface\\Icons\\ClassIcon_Priest" },
-	{ name = "Moki",  class = "MAGE",    role = "caster", portrait = "Interface\\Icons\\ClassIcon_Mage" },
+	{ name = "Moki",  class = "MAGE",    role = "dps",    portrait = "Interface\\Icons\\ClassIcon_Mage" },
 }
 
 local CHOICES = { "need", "greed", "greed", "pass" }
@@ -31,7 +32,7 @@ local function Members()
 	local _, class = UnitClass("player")
 	local list = {
 		{ unit = "player", key = ns.playerKey, display = YOU or "You", class = class,
-		  role = ns.RoleKind("player", class), isPlayer = true },
+		  role = ns.RoleKind("player"), isPlayer = true },
 	}
 	for _, p in ipairs(PARTY) do
 		list[#list + 1] = { key = "test:" .. p.name:lower(), display = p.name, class = p.class,

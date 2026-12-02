@@ -3,7 +3,6 @@ local addonName, ns = ...
 
 ns.name = addonName
 ns.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\media\\"
-ns.FONT = "Fonts\\ARIALN.TTF"
 
 -- RollOnLoot roll types.
 ns.ROLL_TYPE = { pass = 0, need = 1, greed = 2, disenchant = 3, transmog = 4 }
@@ -31,25 +30,26 @@ ns.C = {
 }
 
 -- Visual style for each roll choice (used by buttons and party badges).
+-- art names the game's "lootroll-toast-icon-<art>-*" atlases (classic theme).
 ns.STYLE = {
 	need = {
-		label = NEED or "Need", icon = "dice",
+		label = NEED or "Need", icon = "dice", art = "need",
 		fill = { 0.180, 0.420, 0.165 }, border = { 0.357, 0.749, 0.290 }, fg = { 0.91, 0.96, 0.88 },
 	},
 	greed = {
-		label = GREED or "Greed", icon = "coins",
+		label = GREED or "Greed", icon = "coins", art = "greed",
 		fill = { 0.541, 0.392, 0.125 }, border = { 0.902, 0.678, 0.235 }, fg = { 1.00, 0.95, 0.81 },
 	},
 	transmog = {
-		label = TRANSMOGRIFY or "Transmog", icon = "coins",
+		label = TRANSMOGRIFY or "Transmog", icon = "transmog", art = "transmog",
 		fill = { 0.360, 0.220, 0.520 }, border = { 0.700, 0.480, 0.950 }, fg = { 0.95, 0.90, 1.00 },
 	},
 	disenchant = {
-		label = ROLL_DISENCHANT or "Disenchant", icon = "dice",
+		label = ROLL_DISENCHANT or "Disenchant", icon = "dice", art = "greed",
 		fill = { 0.150, 0.320, 0.550 }, border = { 0.400, 0.650, 0.950 }, fg = { 0.90, 0.95, 1.00 },
 	},
 	pass = {
-		label = PASS or "Pass", icon = "pass",
+		label = PASS or "Pass", icon = "pass", art = "pass",
 		fill = { 0.192, 0.227, 0.275 }, border = { 0.365, 0.404, 0.463 }, fg = { 0.79, 0.82, 0.86 },
 	},
 }
@@ -57,8 +57,7 @@ ns.STYLE = {
 ns.ROLE = {
 	tank   = { icon = "role_tank",   color = { 0.20, 0.55, 0.92 } },
 	healer = { icon = "role_healer", color = { 0.31, 0.80, 0.35 } },
-	melee  = { icon = "role_melee",  color = { 0.86, 0.24, 0.24 } },
-	caster = { icon = "role_caster", color = { 0.69, 0.43, 1.00 } },
+	dps    = { icon = "role_dps",    color = { 0.86, 0.24, 0.24 } },
 }
 
 ---------------------------------------------------------------------------
@@ -75,27 +74,73 @@ function ns.Safe(v)
 	return v
 end
 
--- Normalise a character name for matching: strip realm, lower-case.
+-- Normalise a character name for matching: strip realm, lower-case. Some
+-- clients print a surname in chat ("Gromdûr Ogrebane") while UnitName gives
+-- only "Gromdûr"; character names can't contain spaces, so keep the first word.
 function ns.Key(name)
 	if type(name) ~= "string" then return nil end
 	name = name:match("|h%[?(.-)%]?|h") or name
+	name = name:match("^%s*(%S+)") or name
 	name = name:gsub("%-.*$", "")
 	return name:lower()
 end
 
-function ns.Font(fs, size, color)
-	if not fs:SetFont(ns.FONT, size, "") then
+---------------------------------------------------------------------------
+-- Theme-aware fonts and icons. ns.theme is set in Themes.lua; every font
+-- string made through ns.Font is remembered so a theme switch can restyle it.
+---------------------------------------------------------------------------
+ns.fonts = setmetatable({}, { __mode = "k" })
+
+function ns.ApplyFont(fs, info)
+	local t = ns.theme
+	local size = (info.key and t.fontSizes and t.fontSizes[info.key])
+		or math.floor(info.size * (t.fontScale or 1) + 0.5)
+	if not fs:SetFont(t.font, size, "") then
 		fs:SetFont(STANDARD_TEXT_FONT, size, "")
 	end
-	fs:SetShadowColor(0, 0, 0, 0.5)
-	fs:SetShadowOffset(0, -1)
-	if color then fs:SetTextColor(color[1], color[2], color[3], color[4] or 1) end
+	local sh = t.shadow
+	fs:SetShadowColor(0, 0, 0, sh[1])
+	fs:SetShadowOffset(sh[2], sh[3])
+	local c = info.color
+	if c then fs:SetTextColor(c[1], c[2], c[3], c[4] or 1) end
+end
+
+-- color is kept by reference: themes recolour the palette tables in place.
+-- key names the text's role so a theme can give it an exact size.
+function ns.Font(fs, size, color, key)
+	local info = { size = size, color = color, key = key }
+	ns.fonts[fs] = info
+	ns.ApplyFont(fs, info)
 	return fs
 end
 
+-- Icon names map to the theme's textures: a path, { path, l, r, t, b } or
+-- { atlas = name }. Without a mapping the addon's own media/<name>.tga is used.
 function ns.Icon(tex, name)
-	tex:SetTexture(ns.MEDIA .. name)
+	local spec = ns.theme.icons and ns.theme.icons[name]
+	if type(spec) == "table" and spec.atlas then
+		tex:SetAtlas(spec.atlas)
+	elseif type(spec) == "table" then
+		tex:SetTexture(spec[1])
+		tex:SetTexCoord(spec[2], spec[3], spec[4], spec[5])
+	else
+		tex:SetTexture(spec or (ns.MEDIA .. name))
+		tex:SetTexCoord(0, 1, 0, 1)
+	end
 	return tex
+end
+
+-- Flat icons are white glyphs tinted with the style colour; game artwork is
+-- already coloured, so it stays untinted and is desaturated when disabled.
+function ns.TintIcon(tex, c, alpha, disabled)
+	alpha = alpha or 1
+	if ns.theme.tintIcons then
+		tex:SetDesaturated(false)
+		tex:SetVertexColor(c[1], c[2], c[3], alpha)
+	else
+		tex:SetDesaturated(disabled and true or false)
+		tex:SetVertexColor(1, 1, 1, alpha)
+	end
 end
 
 function ns.Lighten(c, amount)
@@ -215,18 +260,62 @@ function ns.Rounded(parent, layer, sublevel, radius, inset)
 	return obj
 end
 
--- Border + fill pair: an outer rounded rect in the border colour with an
--- inset rounded rect in the fill colour on top.
-function ns.Box(parent, radius, thickness, sublevel)
-	sublevel = sublevel or 0
-	thickness = thickness or 1
-	local box = {
-		border = ns.Rounded(parent, "BACKGROUND", sublevel, radius, 0),
-		fill = ns.Rounded(parent, "BACKGROUND", sublevel + 1, math.max(radius - thickness, 1), thickness),
-	}
-	function box:SetColors(fill, border)
+---------------------------------------------------------------------------
+-- Box: a border + fill pair. The flat theme draws an outer rounded rect in
+-- the border colour with an inset rounded rect in the fill colour on top.
+-- A theme's backdrops table can give the parent a Blizzard backdrop for the
+-- box's kind instead (tinted the same way), or hide the box with false.
+---------------------------------------------------------------------------
+local Box = {}
+Box.__index = Box
+ns.boxes = {}
+
+function Box:SetColors(fill, border)
+	self.fillColor, self.borderColor = fill, border
+	self:Paint()
+end
+
+function Box:Paint()
+	local fill, border = self.fillColor, self.borderColor
+	if not fill then return end
+	if self.backdrop then
+		local p = self.parent
+		p:SetBackdropColor(fill[1], fill[2], fill[3], fill[4] or 1)
+		p:SetBackdropBorderColor(border[1], border[2], border[3], border[4] or 1)
+	else
 		self.fill:SetColor(fill)
 		self.border:SetColor(border)
 	end
+end
+
+function Box:ApplyTheme()
+	local p = self.parent
+	local bd = ns.theme.backdrops and ns.theme.backdrops[self.kind]
+	local hidden = bd == false
+	if hidden then bd = nil end
+	if bd and not p.etqBackdrop and BackdropTemplateMixin and Mixin then
+		Mixin(p, BackdropTemplateMixin)
+		p:HookScript("OnSizeChanged", p.OnBackdropSizeChanged)
+		p.etqBackdrop = true
+	end
+	if not p.etqBackdrop then bd = nil end
+	self.backdrop = bd
+	self.fill:SetShown(not bd and not hidden)
+	self.border:SetShown(not bd and not hidden)
+	if p.etqBackdrop then p:SetBackdrop(bd) end
+	self:Paint()
+end
+
+function ns.Box(parent, radius, thickness, sublevel, kind)
+	sublevel = sublevel or 0
+	thickness = thickness or 1
+	local box = setmetatable({
+		parent = parent,
+		kind = kind or "control",
+		border = ns.Rounded(parent, "BACKGROUND", sublevel, radius, 0),
+		fill = ns.Rounded(parent, "BACKGROUND", sublevel + 1, math.max(radius - thickness, 1), thickness),
+	}, Box)
+	ns.boxes[#ns.boxes + 1] = box
+	box:ApplyTheme()
 	return box
 end

@@ -5,6 +5,8 @@ local C = ns.C
 local DEFAULTS = {
 	point = "TOP", relPoint = "TOP", x = 0, y = -140,
 	scale = 1, grow = "down", locked = true,
+	buffer = 4,
+	theme = "modern",
 }
 
 ns.active = {}  -- open roll windows, top to bottom
@@ -30,26 +32,34 @@ end
 
 function ns:CreateAnchor()
 	local a = CreateFrame("Frame", "EtiquetteAnchor", UIParent)
-	a:SetSize(ns.FRAME_W, 40)
+	a:SetSize((ns.FrameSize()), 40)
 	a:SetFrameStrata("HIGH")
 	a:SetClampedToScreen(true)
 	a:SetMovable(true)
-	a:RegisterForDrag("LeftButton")
-	a:SetScript("OnDragStart", a.StartMoving)
-	a:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		SavePosition(self)
-	end)
 
-	a.mover = CreateFrame("Frame", nil, a)
-	a.mover:SetAllPoints()
-	local box = ns.Box(a.mover, 10, 1)
-	box:SetColors({ 0.07, 0.25, 0.40, 0.85 }, C.timer)
-	a.mover.text = ns.Font(a.mover:CreateFontString(nil, "OVERLAY"), 14, C.text)
-	a.mover.text:SetPoint("CENTER")
-	a.mover.text:SetText("Etiquette loot rolls - drag to move, /etq lock when done")
+	-- Drag handle. Shown by /etq unlock (a 40px bar) and in the game's Edit
+	-- Mode (the full footprint of one roll window, like Blizzard's frames).
+	local m = CreateFrame("Frame", nil, a)
+	m:SetFrameLevel(a:GetFrameLevel() + 50)
+	m:EnableMouse(true)
+	m:RegisterForDrag("LeftButton")
+	m:SetScript("OnDragStart", function() a:StartMoving() a.moving = true end)
+	m:SetScript("OnDragStop", function() ns:StopMoving() end)
+	m.box = ns.Box(m, 10, 1)
+	m.text = ns.Font(m:CreateFontString(nil, "OVERLAY"), 14, C.text, "mover")
+	m.text:SetPoint("CENTER")
+	a.mover = m
 	self.anchor = a
 	self:ApplySettings()
+	self:HookEditMode()
+end
+
+function ns:StopMoving()
+	local a = self.anchor
+	if not a.moving then return end
+	a.moving = nil
+	a:StopMovingOrSizing()
+	SavePosition(a)
 end
 
 function ns:ApplySettings()
@@ -57,9 +67,48 @@ function ns:ApplySettings()
 	a:ClearAllPoints()
 	a:SetPoint(db.point, UIParent, db.relPoint, db.x, db.y)
 	a:SetScale(db.scale)
-	a:EnableMouse(not db.locked)
-	a.mover:SetShown(not db.locked)
+	local frameW, frameH = ns.FrameSize() -- depends on the theme
+	a:SetWidth(frameW)
+
+	local m = a.mover
+	m:ClearAllPoints()
+	if self.editMode then
+		-- Cover where the first window will appear.
+		m:SetSize(frameW, frameH)
+		m:SetPoint(db.grow == "up" and "BOTTOM" or "TOP")
+		m.box:SetColors({ 0.04, 0.30, 0.55, 0.45 }, { 0.30, 0.65, 1.00, 1 })
+		m.text:SetText("Etiquette Loot Rolls")
+	else
+		m:SetAllPoints()
+		m.box:SetColors({ 0.07, 0.25, 0.40, 0.85 }, C.timer)
+		m.text:SetText("Etiquette loot rolls - drag to move, /etq lock when done")
+	end
+	local show = self.editMode or not db.locked
+	if not show then self:StopMoving() end
+	m:SetShown(show)
 	self:Layout()
+end
+
+-- Follow the game's Edit Mode: show the drag handle while it is open.
+function ns:SetEditMode(active)
+	active = not not active
+	if self.editMode == active then return end
+	self.editMode = active
+	self:ApplySettings()
+end
+
+function ns:HookEditMode()
+	local emf = EditModeManagerFrame
+	local function enter() ns:SetEditMode(true) end
+	local function exit() ns:SetEditMode(false) end
+	if EventRegistry and EventRegistry.RegisterCallback then
+		EventRegistry:RegisterCallback("EditMode.Enter", enter, ns)
+		EventRegistry:RegisterCallback("EditMode.Exit", exit, ns)
+	elseif emf and hooksecurefunc then
+		if emf.EnterEditMode then hooksecurefunc(emf, "EnterEditMode", enter) end
+		if emf.ExitEditMode then hooksecurefunc(emf, "ExitEditMode", exit) end
+	end
+	if emf and emf.IsEditModeActive and emf:IsEditModeActive() then enter() end
 end
 
 function ns:Layout()
@@ -109,25 +158,19 @@ end
 ---------------------------------------------------------------------------
 -- Group members
 ---------------------------------------------------------------------------
-local CASTER = { MAGE = true, WARLOCK = true, PRIEST = true, EVOKER = true }
-local INTELLECT = LE_UNIT_STAT_INTELLECT or 4
-
-function ns.RoleKind(unit, class)
+function ns.RoleKind(unit)
 	local role = UnitGroupRolesAssigned and ns.Safe(UnitGroupRolesAssigned(unit))
 	if role == "TANK" then return "tank" end
 	if role == "HEALER" then return "healer" end
-	if UnitIsUnit(unit, "player") and GetSpecialization and GetSpecializationInfo then
+	if role ~= "DAMAGER" and UnitIsUnit(unit, "player") and GetSpecialization and GetSpecializationInfo then
 		local spec = GetSpecialization()
 		if spec then
-			local _, _, _, _, specRole, primaryStat = GetSpecializationInfo(spec)
-			if role ~= "DAMAGER" then
-				if specRole == "TANK" then return "tank" end
-				if specRole == "HEALER" then return "healer" end
-			end
-			if primaryStat then return primaryStat == INTELLECT and "caster" or "melee" end
+			local _, _, _, _, specRole = GetSpecializationInfo(spec)
+			if specRole == "TANK" then return "tank" end
+			if specRole == "HEALER" then return "healer" end
 		end
 	end
-	return CASTER[class or ""] and "caster" or "melee"
+	return "dps"
 end
 
 function ns:BuildMembers()
@@ -142,7 +185,7 @@ function ns:BuildMembers()
 			key = name and ns.Key(name) or nil,
 			display = isPlayer and (YOU or "You") or name or "?",
 			class = class,
-			role = ns.RoleKind(unit, class),
+			role = ns.RoleKind(unit),
 			isPlayer = isPlayer,
 		}
 	end
@@ -164,6 +207,17 @@ end
 ---------------------------------------------------------------------------
 -- Rolls
 ---------------------------------------------------------------------------
+-- Chat text with escape codes made visible, for debug output.
+local function Plain(s)
+	return (tostring(s):gsub("|", "||"))
+end
+
+local function MemberKeys(f)
+	local keys = {}
+	for _, m in ipairs(f.members or {}) do keys[#keys + 1] = tostring(m.key) end
+	return table.concat(keys, ", ")
+end
+
 function ns:StartRoll(rollID, rollTime)
 	if self.byRoll[rollID] or not API.GetItemInfo then return end
 	local texture, name, count, quality, bop, canNeed, canGreed, canDisenchant,
@@ -181,6 +235,8 @@ function ns:StartRoll(rollID, rollTime)
 		duration = duration,
 		remaining = left and left > 0 and math.min(left / 1000, duration) or duration,
 	}, self:BuildMembers())
+	local f = self.byRoll[rollID]
+	self:Trace("roll " .. rollID .. " started: " .. Plain(f.link or "no link") .. " - members: " .. MemberKeys(f))
 end
 
 -- Pick up rolls that were already open (e.g. after /reload).
@@ -222,9 +278,35 @@ local RULE_DEFS = {
 	{ "LOOT_ROLL_WON",                    "won" },
 }
 
+-- Ordinary loot lines ("X receives loot: ...") that share CHAT_MSG_LOOT with
+-- roll lines. They carry nothing about rolls, so they are skipped quietly
+-- instead of being reported as unmatched in debug mode.
+local IGNORE_DEFS = {
+	"LOOT_ITEM", "LOOT_ITEM_MULTIPLE",
+	"LOOT_ITEM_SELF", "LOOT_ITEM_SELF_MULTIPLE",
+	"LOOT_ITEM_PUSHED", "LOOT_ITEM_PUSHED_MULTIPLE",
+	"LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_PUSHED_SELF_MULTIPLE",
+	"LOOT_ITEM_CREATED_SELF", "LOOT_ITEM_CREATED_SELF_MULTIPLE",
+	"LOOT_ITEM_BONUS_ROLL", "LOOT_ITEM_BONUS_ROLL_MULTIPLE",
+	"LOOT_ITEM_BONUS_ROLL_SELF", "LOOT_ITEM_BONUS_ROLL_SELF_MULTIPLE",
+	"LOOT_ITEM_REFUND", "LOOT_ITEM_REFUND_MULTIPLE",
+	"CREATED_ITEM", "CREATED_ITEM_MULTIPLE",
+	"LOOT_DISENCHANT_CREDIT",
+}
+
+-- Modern clients prefix many LOOT_ROLL_* strings with a loot history link:
+-- "|HlootHistory:%d|h[Loot]|h: %s has selected Need for: %s". Its number is a
+-- history index, not a roll value, so it is stripped from formats and chat
+-- lines alike before matching.
+local HISTORY_LINK = "|HlootHistory:[^|]*|h.-|h:?%s*"
+
+function ns.StripHistoryLink(s)
+	return (s:gsub(HISTORY_LINK, ""))
+end
+
 -- "%s has selected Need for: %s" -> "^(.+) has selected Need for: (.+)$"
 function ns.FormatToPattern(fmt)
-	local p = fmt:gsub("%%%d+%$", "%%")
+	local p = ns.StripHistoryLink(fmt):gsub("%%%d+%$", "%%")
 	p = p:gsub("([%(%)%.%[%]%*%+%-%?%^%$])", "%%%1")
 	p = p:gsub("%%s", "(.+)")
 	p = p:gsub("%%d", "(%%d+)")
@@ -239,20 +321,75 @@ function ns:BuildRules()
 			self.rules[#self.rules + 1] = { pattern = ns.FormatToPattern(fmt), kind = def[2], isSelf = def[3] }
 		end
 	end
+	self.ignore = {}
+	for _, name in ipairs(IGNORE_DEFS) do
+		local fmt = _G[name]
+		if type(fmt) == "string" and fmt ~= "" then
+			self.ignore[#self.ignore + 1] = ns.FormatToPattern(fmt)
+		end
+	end
+end
+
+function ns:IsIgnoredLootLine(msg)
+	for _, p in ipairs(self.ignore or {}) do
+		if msg:match(p) then return true end
+	end
+	return false
 end
 
 local function ItemID(link)
 	return link and tonumber(link:match("item:(%d+)"))
 end
 
+local function ItemName(link)
+	return link and link:match("|h%[(.-)%]|h")
+end
+
+-- Debug trace of the roll parser; silent unless /etq debug is on.
+function ns:Trace(text)
+	if self.db and self.db.debug then ns.Print(text) end
+end
+
+-- The open roll window's item link, fetched again if the client had none
+-- ready when the roll started.
+function ns:RollLink(f)
+	if not f.link and f.rollID and API.GetItemLink then
+		f.link = ns.Safe(API.GetItemLink(f.rollID))
+	end
+	return f.link
+end
+
+-- Does this window hold the item in a chat link? Match the link itself, then
+-- the item ID, then the item name (some clients print links that differ from
+-- the roll API's, and the API link can be missing).
+function ns:RollHasItem(f, link)
+	if f.data.isTest then return false end
+	local own = self:RollLink(f)
+	if own and own == link then return true end
+	local id = ItemID(link)
+	if id and own and ItemID(own) == id then return true end
+	local name = ItemName(link)
+	return name ~= nil and name == f.data.name
+end
+
+-- Every roll line names the item being rolled, so a line that mentions no
+-- open roll's item (other people's pickups, money, crafting) can't be one.
+function ns:RefersToActiveRoll(msg)
+	for link in msg:gmatch("|Hitem:.-|h.-|h") do
+		for _, f in ipairs(self.active) do
+			if self:RollHasItem(f, link) then return true end
+		end
+	end
+	return false
+end
+
 -- Find the open roll window a chat line refers to. Identical items can be up
 -- for roll at once, so prefer a window where this player is still undecided
 -- (and, for our own confirmations, the window where we clicked that choice).
 function ns:FindRoll(link, key, kind, isResult, isSelf)
-	local id = ItemID(link)
 	local first, fallback
 	for _, f in ipairs(self.active) do
-		if not f.data.isTest and (f.link == link or (id and ItemID(f.link) == id)) then
+		if self:RollHasItem(f, link) then
 			first = first or f
 			local m = key and f.byKey[key]
 			if kind == "won" or kind == "allpassed" then
@@ -269,22 +406,44 @@ function ns:FindRoll(link, key, kind, isResult, isSelf)
 end
 
 function ns:OnLootMessage(msg)
-	msg = ns.Safe(msg)
-	if type(msg) ~= "string" or not next(self.byRoll) then return end
+	if not next(self.byRoll) then return end
+	local safe = ns.Safe(msg)
+	if type(safe) ~= "string" then
+		self:Trace("loot line hidden by the game (" .. type(msg) .. ", secret: " .. tostring(safe == nil and msg ~= nil) .. ")")
+		return
+	end
+	local raw = safe
+	msg = ns.StripHistoryLink(safe)
 	for _, rule in ipairs(self.rules) do
 		local caps = { msg:match(rule.pattern) }
 		if caps[1] then
 			local link, name, roll
 			for _, c in ipairs(caps) do
-				if c:find("|H", 1, true) then link = c
+				if c:find("|H", 1, true) and not c:find("|Hplayer", 1, true) then link = c
 				elseif tonumber(c) then roll = tonumber(c)
 				else name = c end
 			end
 			if rule.isSelf then name = UnitName("player") end
-			if not link then return end
 			local key = ns.Key(name)
+			local what = rule.kind .. (roll and (" " .. roll) or "") .. " by " .. tostring(key)
+			if not link then
+				self:Trace(what .. ": no item link in " .. Plain(raw))
+				return
+			end
 			local f = self:FindRoll(link, key, rule.kind, roll ~= nil, rule.isSelf)
-			if not f then return end
+			if not f then
+				local open = {}
+				for _, g in ipairs(self.active) do
+					if not g.data.isTest then open[#open + 1] = Plain(g.link or g.data.name) end
+				end
+				self:Trace(what .. ": no open roll for " .. Plain(link) .. " (open: " .. table.concat(open, ", ") .. ")")
+				return
+			end
+			if rule.kind ~= "allpassed" and not (key and f.byKey[key]) then
+				self:Trace(what .. ": not in this group (members: " .. MemberKeys(f) .. ")")
+			else
+				self:Trace(what .. " -> " .. tostring(f.data.name))
+			end
 
 			if rule.kind == "allpassed" then
 				f:Finish("allpassed")
@@ -297,6 +456,9 @@ function ns:OnLootMessage(msg)
 			end
 			return
 		end
+	end
+	if self.db and self.db.debug and self:RefersToActiveRoll(msg) and not self:IsIgnoredLootLine(msg) then
+		ns.Print("unmatched loot line: " .. Plain(raw))
 	end
 end
 
@@ -332,6 +494,8 @@ function handlers.PLAYER_LOGIN()
 	ns.playerKey = ns.Key(UnitName("player"))
 	ns:BuildRules()
 	ns:CreateAnchor()
+	ns:SetTheme(ns.db.theme)
+	ns:CreateOptions()
 	ns:SuppressBlizzard()
 	ns:ScanActiveRolls()
 end
@@ -343,6 +507,11 @@ end
 function handlers.CANCEL_LOOT_ROLL(rollID)
 	local f = ns.byRoll[rollID]
 	if f then f:OnServerCancel() end
+end
+
+function handlers.CONFIRM_LOOT_ROLL(rollID, rollType)
+	local f = ns.byRoll[rollID]
+	if f then f:OnConfirmRequest(rollType) end
 end
 
 function handlers.CANCEL_ALL_LOOT_ROLLS()
@@ -372,7 +541,11 @@ local HELP = {
 	"/etq unlock | lock - move the roll windows",
 	"/etq scale <0.5-2> - window scale",
 	"/etq grow up | down - stack direction",
+	"/etq buffer <0-15> - seconds to mark party members after choosing Need/Greed",
+	"/etq theme modern | classic - window style (also in the AddOns options)",
+	"/etq options - open the options panel",
 	"/etq reset - reset position and settings",
+	"/etq debug - trace how Etiquette reads loot roll chat lines",
 }
 
 SLASH_ETIQUETTE1 = "/etiquette"
@@ -385,18 +558,33 @@ SlashCmdList.ETIQUETTE = function(input)
 	elseif cmd == "unlock" or cmd == "lock" then
 		db.locked = cmd == "lock"
 		ns:ApplySettings()
-		ns.Print(db.locked and "Locked." or "Unlocked - drag the blue bar.")
+		ns.Print(db.locked and "Locked." or "Unlocked - drag the blue bar. You can also move it in Edit Mode.")
 	elseif cmd == "scale" and tonumber(arg) then
 		db.scale = math.max(0.5, math.min(2, tonumber(arg)))
 		ns:ApplySettings()
 		ns.Print("Scale set to " .. db.scale)
+	elseif cmd == "buffer" and tonumber(arg) then
+		db.buffer = math.max(0, math.min(15, tonumber(arg)))
+		ns.Print("Roll buffer set to " .. db.buffer .. "s.")
 	elseif cmd == "grow" and (arg == "up" or arg == "down") then
 		db.grow = arg
 		ns:ApplySettings()
 		ns.Print("Windows now stack " .. arg .. ".")
+	elseif cmd == "theme" and ns.THEMES[arg] then
+		ns:SetTheme(arg)
+		ns.Print("Theme set to " .. ns.theme.label .. ".")
+	elseif cmd == "options" or cmd == "config" then
+		ns:OpenOptions()
+	elseif cmd == "debug" then
+		db.debug = not db.debug
+		if db.debug then
+			ns.Print("Debug on - roll chat lines will be traced (" .. #ns.rules .. " roll patterns, " .. #ns.ignore .. " pickup patterns loaded).")
+		else
+			ns.Print("Debug off.")
+		end
 	elseif cmd == "reset" then
 		for k, v in pairs(DEFAULTS) do db[k] = v end
-		ns:ApplySettings()
+		ns:SetTheme(db.theme) -- also re-applies position and scale
 		ns.Print("Settings reset.")
 	else
 		for _, line in ipairs(HELP) do ns.Print(line) end

@@ -191,29 +191,6 @@ def icon_plus():
     return [(union(rect(0.38, 0.12, 0.62, 0.88), rect(0.12, 0.38, 0.88, 0.62)), 1.0)]
 
 
-def sparkle(cx, cy, r):
-    return lambda x, y: math.sqrt(abs(x - cx)) + math.sqrt(abs(y - cy)) <= math.sqrt(r)
-
-
-def icon_wand():
-    x0, y0, x1, y1 = 0.18, 0.84, 0.60, 0.42
-    lx, ly = x1 - x0, y1 - y0
-    length = math.hypot(lx, ly)
-
-    def stick(x, y):
-        t = ((x - x0) * lx + (y - y0) * ly) / (length * length)
-        if not 0 <= t <= 1:
-            return False
-        return abs((x - x0) * ly - (y - y0) * lx) / length <= 0.045
-
-    return [
-        (stick, 0.8),
-        (sparkle(0.68, 0.32, 0.24), 1.0),
-        (sparkle(0.86, 0.58, 0.10), 1.0),
-        (sparkle(0.42, 0.14, 0.09), 1.0),
-    ]
-
-
 def icon_crown():
     def body(x, y):
         if not 0.18 <= x <= 0.82 or y > 0.74:
@@ -241,9 +218,8 @@ ICONS = {
     "coins": (icon_coins, 64),
     "pass": (icon_pass, 64),
     "role_tank": (icon_shield, 64),
-    "role_melee": (icon_swords, 64),
+    "role_dps": (icon_swords, 64),
     "role_healer": (icon_plus, 64),
-    "role_caster": (icon_wand, 64),
     "crown": (icon_crown, 64),
 }
 
@@ -287,9 +263,8 @@ def preview(path, rendered):
         ("coins", (168, 121, 42), (255, 226, 140)),
         ("pass", (58, 67, 80), (200, 208, 218)),
         ("role_tank", (18, 26, 36), (52, 140, 235)),
-        ("role_melee", (18, 26, 36), (220, 60, 60)),
+        ("role_dps", (18, 26, 36), (220, 60, 60)),
         ("role_healer", (18, 26, 36), (80, 205, 90)),
-        ("role_caster", (18, 26, 36), (175, 110, 255)),
         ("crown", (18, 26, 36), (255, 205, 70)),
         ("circle", (18, 26, 36), (200, 208, 218)),
     ]
